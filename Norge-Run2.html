@@ -1,0 +1,1504 @@
+
+<!DOCTYPE html>
+<html lang="no">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Norge Run</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{
+ background:#07172b;color:white;font-family:Arial,sans-serif;
+ overflow:hidden;user-select:none
+}
+#gamebox{
+ width:100vw;height:100dvh;display:flex;
+ align-items:center;justify-content:center;position:relative;
+ background:#07172b
+}
+canvas{width:100%;height:100%;object-fit:contain;display:block}
+.screen{
+ position:absolute;inset:0;display:flex;align-items:center;
+ justify-content:center;background:rgba(3,12,29,.83);
+ z-index:10;padding:15px
+}
+.hidden{display:none!important}
+.panel{
+ width:min(480px,96%);padding:30px 24px;text-align:center;
+ border:2px solid #ffffff40;border-radius:25px;
+ background:linear-gradient(145deg,#173d64,#071c35);
+ box-shadow:0 0 45px #00cfff30
+}
+h1{
+ font-size:clamp(42px,9vw,68px);color:#ffe66d;
+ text-shadow:0 0 20px #ffb52e;margin-bottom:8px
+}
+h2{font-size:34px;color:#ffe66d;margin-bottom:12px}
+.panel p{line-height:1.6;color:#d9eaff;margin:12px 0}
+button{
+ border:0;border-radius:14px;padding:15px 27px;
+ background:linear-gradient(135deg,#ffe66d,#ff9d38);
+ color:#172c40;font-weight:bold;font-size:18px;cursor:pointer
+}
+button:hover{filter:brightness(1.1);transform:scale(1.04)}
+.rules{font-size:13px;color:#a9d5f4!important}
+#hud{
+ position:absolute;top:12px;left:12px;right:12px;
+ display:flex;justify-content:space-between;gap:7px;
+ z-index:3;pointer-events:none;flex-wrap:wrap
+}
+.hudbox{
+ background:#071c35d9;border:1px solid #ffffff35;
+ border-radius:12px;padding:9px 12px;font-weight:bold;
+ font-size:clamp(12px,2vw,17px);
+ text-shadow:0 0 9px #00d9ff
+}
+#bossbar{
+ position:absolute;top:65px;left:25%;width:50%;
+ height:13px;border:2px solid white;border-radius:20px;
+ background:#28151b;overflow:hidden;display:none;z-index:3
+}
+#bossfill{height:100%;width:100%;background:#ff3e55;transition:width .15s}
+#notice{
+ position:absolute;top:95px;left:50%;transform:translateX(-50%);
+ background:#071c35db;border-radius:12px;padding:10px 18px;
+ font-weight:bold;display:none;z-index:4;text-align:center
+}
+#mobile{
+ position:absolute;bottom:18px;left:0;right:0;
+ padding:0 18px;display:none;justify-content:space-between;
+ z-index:5;pointer-events:none
+}
+.mobgroup{display:flex;gap:10px}
+.mob{
+ pointer-events:auto;width:62px;height:62px;border-radius:50%;
+ padding:0;background:#ffffff35;border:2px solid #ffffffb0;
+ color:white;font-size:26px;touch-action:none
+}
+@media(pointer:coarse),(max-width:700px){#mobile{display:flex}}
+</style>
+</head>
+<body>
+<div id="gamebox">
+<canvas id="game"></canvas>
+
+<div id="hud" class="hidden">
+ <div class="hudbox">⭐ <span id="score">0</span></div>
+ <div class="hudbox">❤️ <span id="lives">3</span></div>
+ <div class="hudbox">🏔️ <span id="level">1</span>/5</div>
+ <div class="hudbox">🏆 <span id="best">0</span></div>
+</div>
+
+<div id="bossbar"><div id="bossfill"></div></div>
+<div id="notice"></div>
+
+<div id="start" class="screen">
+ <div class="panel">
+  <h1>NORGE RUN</h1>
+  <p>🏔️ Et norsk eventyr venter!</p>
+  <p>Utforsk fem verdener, samle mynter, bekjemp fiender og finn hemmelige skatter.</p>
+  <p>Kan du beseire den store fjellbossen?</p>
+  <button onclick="startGame()">START SPILLET</button>
+  <p class="rules">
+   A / D eller piltaster = Bevegelse<br>
+   MELLOMROM / W / PIL OPP = Hopp<br>
+   Hopp på fiender for å beseire dem.
+  </p>
+ </div>
+</div>
+
+<div id="gameover" class="screen hidden">
+ <div class="panel">
+  <h2>GAME OVER!</h2>
+  <p>Eventyret er over denne gangen.</p>
+  <p>⭐ Poeng: <b id="finalscore">0</b></p>
+  <p>🏆 Rekord: <b id="finalbest">0</b></p>
+  <button onclick="startGame()">SPILL IGJEN</button>
+ </div>
+</div>
+
+<div id="complete" class="screen hidden">
+ <div class="panel">
+  <h2 id="completeTitle">NIVÅ FULLFØRT!</h2>
+  <p id="completeText">Bra jobbet!</p>
+  <button onclick="continueGame()">FORTSETT</button>
+ </div>
+</div>
+
+<div id="mobile">
+ <div class="mobgroup">
+  <button class="mob" id="left">◀</button>
+  <button class="mob" id="right">▶</button>
+ </div>
+ <button class="mob" id="jump">⬆</button>
+</div>
+</div>
+
+<script>
+"use strict";
+
+// ============================================
+// NORGE RUN - SPILLMOTOR
+// ============================================
+
+const canvas=document.getElementById("game");
+const ctx=canvas.getContext("2d");
+const W=1000,H=600;
+canvas.width=W;canvas.height=H;
+
+const $=id=>document.getElementById(id);
+const GRAVITY=.62;
+const FLOOR=500;
+
+let state="menu";
+let score=0,lives=3,level=1;
+let best=Number(localStorage.getItem("norgeRunBest"))||0;
+let camera=0,frame=0,shake=0;
+let worldWidth=4000,finishX=3800;
+let platforms=[],coins=[],enemies=[],powerups=[];
+let particles=[],projectiles=[],boss=null;
+let secretZones=[],decorations=[];
+let noticeTimer=0;
+let shield=false,superJump=0,speedBoost=0;
+let invincible=0;
+let keys={};
+let mobileLeft=false,mobileRight=false;
+let jumpPressed=false;
+
+$("best").textContent=best;
+
+const player={
+ x:80,y:350,w:34,h:48,vx:0,vy:0,
+ speed:4.4,grounded:false,facing:1
+};
+
+// Nivåenes unike oppsett
+const LEVELS=[
+ {
+  name:"Fjellheimen",
+  theme:"mountain",
+  width:3500,
+  gaps:[[650,115],[1250,145],[2000,170],[2800,130]],
+  platforms:[
+   [330,395,150],[800,405,140],[1050,355,150],
+   [1500,390,140],[1800,350,160],[2200,390,150],
+   [2500,340,140],[3000,380,160]
+  ],
+  enemies:[350,950,1450,1850,2350,3050],
+  secret:[1650,320,400]
+ },
+ {
+  name:"Den grønne skogen",
+  theme:"forest",
+  width:4200,
+  gaps:[[450,150],[950,110],[1550,180],[2200,150],[3000,180],[3650,130]],
+  platforms:[
+   [250,400,120],[650,360,150],[1100,400,180],
+   [1350,330,120],[1800,390,160],[2050,350,140],
+   [2500,390,160],[2750,330,140],[3250,390,170],
+   [3500,340,130],[3900,390,130]
+  ],
+  enemies:[300,800,1250,1900,2600,3300,3800],
+  secret:[2450,280,450]
+ },
+ {
+  name:"Snøeventyret",
+  theme:"snow",
+  width:4600,
+  gaps:[[500,170],[1100,180],[1750,200],[2450,170],[3150,210],[3900,180]],
+  platforms:[
+   [250,400,130],[750,350,150],[1300,390,130],
+   [1550,320,160],[1950,370,140],[2250,330,160],
+   [2700,380,140],[2950,320,160],[3450,380,150],
+   [3700,330,150],[4200,370,160]
+  ],
+  enemies:[300,850,1400,2050,2800,3500,4250],
+  secret:null
+ },
+ {
+  name:"Den mørke hulen",
+  theme:"cave",
+  width:4800,
+  gaps:[[600,180],[1200,200],[1900,220],[2650,200],[3400,230],[4150,180]],
+  platforms:[
+   [300,400,130],[850,350,160],[1450,400,150],
+   [1650,330,150],[2150,380,160],[2400,320,150],
+   [2900,390,160],[3150,340,160],[3650,390,160],
+   [3900,320,150],[4400,380,180]
+  ],
+  enemies:[350,950,1500,2200,3000,3700,4450],
+  secret:[3300,270,500]
+ },
+ {
+  name:"Midnattssolens rike",
+  theme:"sun",
+  width:5200,
+  gaps:[[500,180],[1150,200],[1850,220],[2600,220],[3350,200],[4100,220],[4750,150]],
+  platforms:[
+   [250,390,150],[800,340,150],[1400,390,160],
+   [1650,320,150],[2100,370,160],[2400,310,160],
+   [2850,370,150],[3100,310,160],[3600,370,160],
+   [3850,310,160],[4300,370,160],[4550,320,150],
+   [4900,380,140]
+  ],
+  enemies:[300,900,1500,2200,2900,3700,4400],
+  secret:null
+ }
+];
+
+function rand(a,b){return a+Math.random()*(b-a)}
+function chance(p){return Math.random()<p}
+function clamp(v,a,b){return Math.max(a,Math.min(b,v))}
+
+// ============================================
+// NIVEÅOPPSETT
+// ============================================
+
+function loadLevel(n){
+ level=n;
+ const data=LEVELS[n-1];
+
+ worldWidth=data.width;
+ finishX=worldWidth-130;
+ camera=0;
+
+ platforms=[];
+ coins=[];
+ enemies=[];
+ powerups=[];
+ particles=[];
+ projectiles=[];
+ secretZones=[];
+ boss=null;
+
+ player.x=80;
+ player.y=350;
+ player.vx=0;
+ player.vy=0;
+ player.grounded=false;
+
+ // Bakke bygges rundt hullene
+ let gaps=data.gaps.slice().sort((a,b)=>a[0]-b[0]);
+ let pos=0;
+
+ gaps.forEach(g=>{
+  if(g[0]>pos){
+   platforms.push({
+    x:pos,y:FLOOR,w:g[0]-pos,h:150,type:"ground"
+   });
+  }
+  pos=g[0]+g[1];
+ });
+
+ if(pos<worldWidth){
+  platforms.push({
+   x:pos,y:FLOOR,w:worldWidth-pos,h:150,type:"ground"
+  });
+ }
+
+ // Vanlige plattformer
+ data.platforms.forEach((p,i)=>{
+  platforms.push({
+   x:p[0],y:p[1],w:p[2],h:18,
+   type:"normal",moving:false
+  });
+ });
+
+ // Spesielle bevegelige plattformer i nivå 2 og 4
+ if(n===2 || n===4){
+  for(let i=0;i<3;i++){
+   let x=700+i*1100;
+   platforms.push({
+    x:x,y:285,w:110,h:17,type:"moving",
+    baseX:x,range:90,speed:rand(.7,1.3),phase:rand(0,6)
+   });
+  }
+ }
+
+ // Mynter - tilfeldig plassering
+ for(let x=150;x<finishX-100;x+=rand(115,175)){
+  if(isGap(x,data.gaps))continue;
+
+  coins.push({
+   x:x+rand(-20,20),
+   y:rand(360,425),
+   taken:false,phase:rand(0,6)
+  });
+ }
+
+ // Mynter over plattformer
+ data.platforms.forEach(p=>{
+  if(chance(.8)){
+   coins.push({
+    x:p[0]+p[2]/2+rand(-20,20),
+    y:p[1]-35,taken:false,phase:rand(0,6)
+   });
+  }
+ });
+
+ // Fiender med litt tilfeldig variasjon
+ data.enemies.forEach((x,i)=>{
+  if(chance(.15))return;
+
+  let type;
+  if(n===1)type="walker";
+  else if(n===2)type=chance(.45)?"hopper":"walker";
+  else if(n===3)type=chance(.5)?"flyer":"walker";
+  else if(n===4)type=chance(.55)?"shooter":"flyer";
+  else type=["walker","flyer","hopper","shooter"][i%4];
+
+  const y=type==="flyer"?rand(260,360):FLOOR-36;
+
+  enemies.push({
+   type,x:x+rand(-30,30),y,
+   baseY:y,w:38,h:36,
+   left:x-75,right:x+75,
+   dir:chance(.5)?1:-1,
+   speed:rand(1.1,2.0)+n*.25,
+   alive:true,phase:rand(0,6),
+   shootTimer:rand(80,180),
+   jumpTimer:rand(40,110)
+  });
+ });
+
+ // Power-ups
+ const powerTypes=["shield","jump","life","speed"];
+ const positions=[];
+
+ for(let i=0;i<3;i++){
+  let x=rand(300,finishX-250);
+  if(!isGap(x,data.gaps))positions.push(x);
+ }
+
+ positions.forEach((x,i)=>{
+  powerups.push({
+   x,y:rand(300,390),
+   type:powerTypes[(i+n-1)%4],
+   taken:false,phase:rand(0,6)
+  });
+ });
+
+ // Hemmelig område
+ if(data.secret){
+  secretZones.push({
+   x:data.secret[0],y:data.secret[1],
+   w:data.secret[2],found:false
+  });
+ }
+
+ // Boss på siste nivå
+ if(n===5){
+  boss={
+   x:worldWidth-500,y:350,w:100,h:120,
+   hp:8,maxHp:8,alive:true,
+   vulnerable:false,timer:0,
+   attackTimer:90,dir:-1
+  };
+ }
+
+ makeDecorations(data.theme);
+ updateHUD();
+ showNotice(data.name+"!",180);
+}
+
+function isGap(x,gaps){
+ return gaps.some(g=>x>g[0]-10 && x<g[0]+g[1]+10);
+}
+
+function makeDecorations(theme){
+ decorations=[];
+
+ for(let i=0;i<75;i++){
+  decorations.push({
+   x:rand(0,worldWidth),
+   y:rand(350,480),
+   size:rand(5,18),
+   type:theme
+  });
+ }
+}
+
+// ============================================
+// START OG NIVÅBYTTE
+// ============================================
+
+function startGame(){
+ score=0;lives=3;
+ shield=false;superJump=0;speedBoost=0;
+ invincible=0;
+ $("start").classList.add("hidden");
+ $("gameover").classList.add("hidden");
+ $("complete").classList.add("hidden");
+ $("hud").classList.remove("hidden");
+
+ loadLevel(1);
+ state="playing";
+ updateHUD();
+}
+
+function continueGame(){
+ $("complete").classList.add("hidden");
+
+ if(level<5){
+  loadLevel(level+1);
+  state="playing";
+ }else{
+  saveBest();
+  $("hud").classList.add("hidden");
+  $("start").classList.remove("hidden");
+  $("start").querySelector("h1").textContent="DU VANT!";
+  $("start").querySelector("p").textContent=
+   "Fantastisk! Du har fullført hele Norge Run!";
+  $("start").querySelector("button").textContent="SPILL IGJEN";
+  state="menu";
+ }
+}
+
+function finishLevel(){
+ if(state!=="playing")return;
+ state="levelcomplete";
+ $("completeTitle").textContent=
+  level===5?"BOSSEN ER BESEIRET!":"NIVÅ FULLFØRT!";
+ $("completeText").textContent=
+  level===5
+  ?"Du har reddet Norge! Du er en ekte mester!"
+  :"Du klarte "+LEVELS[level-1].name+"! Neste område blir vanskeligere.";
+ $("complete").classList.remove("hidden");
+}
+
+function saveBest(){
+ if(score>best){
+  best=score;
+  localStorage.setItem("norgeRunBest",best);
+ }
+ updateHUD();
+}
+
+function gameOver(){
+ if(state==="gameover")return;
+ state="gameover";
+ saveBest();
+ $("finalscore").textContent=score;
+ $("finalbest").textContent=best;
+ $("hud").classList.add("hidden");
+ $("bossbar").style.display="none";
+ $("gameover").classList.remove("hidden");
+}
+
+function updateHUD(){
+ $("score").textContent=score;
+ $("lives").textContent="❤️".repeat(Math.max(0,lives));
+ $("level").textContent=level;
+ $("best").textContent=best;
+}
+
+function showNotice(text,time=120){
+ $("notice").textContent=text;
+ $("notice").style.display="block";
+ noticeTimer=time;
+}
+
+// ============================================
+// SPILLER OG FYSIKK
+// ============================================
+
+function jump(){
+ if(state!=="playing")return;
+
+ if(player.grounded){
+  player.vy=superJump>0?-19:-13.5;
+  player.grounded=false;
+  particlesAt(player.x+15,player.y+player.h,"#ffffff",6);
+ }else if(player.doubleAvailable){
+  player.vy=-13.5;
+  player.doubleAvailable=false;
+  particlesAt(player.x+15,player.y+player.h/2,"#63eaff",10);
+ }
+}
+
+player.doubleAvailable=false;
+
+function hitPlayer(){
+ if(invincible>0)return;
+
+ if(shield){
+  shield=false;
+  invincible=100;
+  showNotice("🛡️ Skjoldet beskyttet deg!",100);
+  particlesAt(player.x,player.y,"#65eaff",16);
+  return;
+ }
+
+ lives--;
+ invincible=110;
+ shake=14;
+ player.vy=-8;
+ player.vx=-player.facing*3;
+ particlesAt(player.x,player.y,"#ff4545",14);
+ updateHUD();
+
+ if(lives<=0)gameOver();
+}
+
+function updatePlayer(){
+ const oldBottom=player.y+player.h;
+
+ let left=keys.ArrowLeft||keys.a||keys.A||mobileLeft;
+ let right=keys.ArrowRight||keys.d||keys.D||mobileRight;
+
+ const speed=player.speed+(speedBoost>0?2.5:0);
+
+ if(left){
+  player.vx=-speed;
+  player.facing=-1;
+ }else if(right){
+  player.vx=speed;
+  player.facing=1;
+ }else{
+  player.vx*=.78;
+ }
+
+ player.x+=player.vx;
+ player.x=clamp(player.x,0,worldWidth-player.w);
+
+ player.vy+=GRAVITY;
+ player.y+=player.vy;
+ player.grounded=false;
+
+ // Kollisjon med plattformer
+ for(const p of platforms){
+  if(player.x+player.w<=p.x || player.x>=p.x+p.w)continue;
+
+  if(p.type==="moving"){
+   p.x=p.baseX+Math.sin(frame*.025*p.speed+p.phase)*p.range;
+  }
+
+  const top=p.y;
+
+  if(oldBottom<=top+8 && player.y+player.h>=top && player.vy>=0){
+   player.y=top-player.h;
+   player.vy=0;
+   player.grounded=true;
+   player.doubleAvailable=true;
+  }
+ }
+
+ if(player.y>H+100){
+  hitPlayer();
+
+  if(state==="playing"){
+   player.x=Math.max(camera+40,player.x-90);
+   player.y=250;
+   player.vy=0;
+  }
+ }
+
+ // Kamera
+ camera=clamp(player.x-350,0,worldWidth-W);
+
+ if(invincible>0)invincible--;
+ if(superJump>0)superJump--;
+ if(speedBoost>0)speedBoost--;
+}
+
+// ============================================
+// FIENDER
+// ============================================
+
+function updateEnemies(){
+ for(const e of enemies){
+  if(!e.alive)continue;
+
+  if(e.type==="walker"){
+   e.x+=e.speed*e.dir;
+   if(e.x<e.left||e.x>e.right)e.dir*=-1;
+  }
+
+  if(e.type==="flyer"){
+   e.x+=Math.sin(frame*.025+e.phase)*1.3;
+   e.y=e.baseY+Math.sin(frame*.055+e.phase)*45;
+  }
+
+  if(e.type==="hopper"){
+   e.x+=e.speed*.65*e.dir;
+   if(e.x<e.left||e.x>e.right)e.dir*=-1;
+   e.jumpTimer--;
+   if(e.jumpTimer<=0){
+    e.vy=-10;
+    e.jumpTimer=rand(65,115);
+   }
+   e.vy=(e.vy||0)+.45;
+   e.y+=e.vy;
+   if(e.y>FLOOR-e.h){
+    e.y=FLOOR-e.h;e.vy=0;
+   }
+  }
+
+  if(e.type==="shooter"){
+   e.x+=Math.sin(frame*.02+e.phase)*.8;
+   e.shootTimer--;
+   if(e.shootTimer<=0 && Math.abs(player.x-e.x)<600){
+    projectiles.push({
+     x:e.x,y:e.y+15,
+     vx:player.x<e.x?-3:3,vy:0,
+     enemy:true
+    });
+    e.shootTimer=rand(120,190);
+   }
+  }
+
+  const overlap=
+   player.x+player.w>e.x &&
+   player.x<e.x+e.w &&
+   player.y+player.h>e.y &&
+   player.y<e.y+e.h;
+
+  if(overlap){
+   if(player.vy>1 && oldPlayerBottom<=e.y+16){
+    e.alive=false;
+    player.vy=-10;
+    score+=100;
+    particlesAt(e.x,e.y,"#ffdc5e",14);
+    updateHUD();
+   }else{
+    hitPlayer();
+   }
+  }
+ }
+}
+
+let oldPlayerBottom=0;
+
+// ============================================
+// BOSS
+// ============================================
+
+function updateBoss(){
+ if(!boss||!boss.alive)return;
+
+ boss.timer++;
+ boss.attackTimer--;
+
+ boss.x+=boss.dir*.7;
+
+ if(boss.x<finishX-600)boss.dir=1;
+ if(boss.x>finishX-350)boss.dir=-1;
+
+ // Bossen blir sårbar etter et angrep
+ boss.vulnerable=(boss.timer%180)>115;
+
+ if(boss.attackTimer<=0){
+  projectiles.push({
+   x:boss.x+boss.w/2,y:boss.y+50,
+   vx:player.x<boss.x?-4:4,vy:-1,
+   enemy:true,bossShot:true
+  });
+  boss.attackTimer=110;
+  showNotice("⚠️ Sjefen angriper!",45);
+ }
+
+ // Treffer bossen kun når den er sårbar
+ const overlap=
+  player.x+player.w>boss.x &&
+  player.x<boss.x+boss.w &&
+  player.y+player.h>boss.y &&
+  player.y<boss.y+boss.h;
+
+ if(overlap){
+  if(player.vy>1 && oldPlayerBottom<=boss.y+25 && boss.vulnerable){
+   boss.hp--;
+   player.vy=-13;
+   boss.vulnerable=false;
+   particlesAt(boss.x+50,boss.y,"#ffdf5c",22);
+   score+=250;
+   updateHUD();
+
+   if(boss.hp<=0){
+    boss.alive=false;
+    score+=1000;
+    showNotice("🏆 BOSSEN ER BESEIRET!",180);
+    updateHUD();
+   }
+  }else if(!boss.vulnerable){
+   hitPlayer();
+  }
+ }
+
+ $("bossbar").style.display=boss.alive?"block":"none";
+ $("bossfill").style.width=(boss.hp/boss.maxHp*100)+"%";
+}
+
+// ============================================
+// GJENSTANDER OG HEMMELIGHETER
+// ============================================
+
+function updateItems(){
+ for(const c of coins){
+  if(c.taken)continue;
+
+  const y=c.y+Math.sin(frame*.07+c.phase)*5;
+
+  if(
+   player.x+player.w>c.x-12 &&
+   player.x<c.x+12 &&
+   player.y+player.h>y-12 &&
+   player.y<y+12
+  ){
+   c.taken=true;
+   score+=10;
+   particlesAt(c.x,y,"#ffdf48",8);
+   updateHUD();
+  }
+ }
+
+ for(const p of powerups){
+  if(p.taken)continue;
+
+  const y=p.y+Math.sin(frame*.06+p.phase)*6;
+
+  if(
+   player.x+player.w>p.x-15 &&
+   player.x<p.x+15 &&
+   player.y+player.h>y-15 &&
+   player.y<y+15
+  ){
+   p.taken=true;
+   applyPower(p.type);
+   score+=50;
+   particlesAt(p.x,y,"#5beaff",16);
+   updateHUD();
+  }
+ }
+
+ // Hemmelige områder
+ for(const s of secretZones){
+  if(s.found)continue;
+
+  if(player.x>s.x && player.x<s.x+s.w && player.y<s.y+130){
+   s.found=true;
+   score+=300;
+   showNotice("✨ HEMMELIG BONUSSONE! +300",150);
+
+   for(let i=0;i<12;i++){
+    coins.push({
+     x:s.x+rand(0,s.w),
+     y:s.y+rand(-20,40),
+     taken:false,phase:rand(0,6)
+    });
+   }
+   updateHUD();
+  }
+ }
+}
+
+function applyPower(type){
+ if(type==="shield"){
+  shield=true;
+  showNotice("🛡️ SKJOLD AKTIVERT!",100);
+ }
+ if(type==="jump"){
+  superJump=600;
+  showNotice("⬆️ SUPERHOPP AKTIVERT!",100);
+ }
+ if(type==="life"){
+  lives=Math.min(5,lives+1);
+  showNotice("❤️ EKSTRA LIV!",100);
+ }
+ if(type==="speed"){
+  speedBoost=600;
+  showNotice("⚡ FARTSBOOST!",100);
+ }
+}
+
+// ============================================
+// PROSJEKTILER
+// ============================================
+
+function updateProjectiles(){
+ for(const p of projectiles){
+  p.x+=p.vx;
+  p.y+=p.vy;
+  p.vy+=p.bossShot?.025:0;
+
+  if(
+   p.enemy &&
+   player.x+player.w>p.x-10 &&
+   player.x<p.x+10 &&
+   player.y+player.h>p.y-10 &&
+   player.y<p.y+10
+  ){
+   hitPlayer();
+   p.dead=true;
+  }
+
+  if(p.x<camera-100||p.x>camera+W+100||p.y>H+50)p.dead=true;
+ }
+
+ projectiles=projectiles.filter(p=>!p.dead);
+}
+
+// ============================================
+// PARTIKLER
+// ============================================
+
+function particlesAt(x,y,color,count){
+ for(let i=0;i<count;i++){
+  particles.push({
+   x,y,vx:rand(-4,4),vy:rand(-6,2),
+   life:rand(20,40),color,size:rand(3,7)
+  });
+ }
+}
+
+function updateParticles(){
+ for(const p of particles){
+  p.x+=p.vx;
+  p.y+=p.vy;
+  p.vy+=.15;
+  p.life--;
+ }
+ particles=particles.filter(p=>p.life>0);
+}
+
+// ============================================
+// OPPDATERING
+// ============================================
+
+function update(){
+ if(state!=="playing")return;
+
+ frame++;
+
+ if(noticeTimer>0){
+  noticeTimer--;
+  if(noticeTimer===0)$("notice").style.display="none";
+ }
+
+ if(shake>0)shake*=.8;
+
+ oldPlayerBottom=player.y+player.h;
+
+ // Oppdater bevegelige plattformer
+ for(const p of platforms){
+  if(p.type==="moving"){
+   p.x=p.baseX+Math.sin(frame*.025*p.speed+p.phase)*p.range;
+  }
+ }
+
+ updatePlayer();
+
+ if(state!=="playing")return;
+
+ updateEnemies();
+ updateBoss();
+ updateItems();
+ updateProjectiles();
+ updateParticles();
+
+ if(player.x>finishX && (!boss||!boss.alive)){
+  finishLevel();
+ }
+}
+
+// ============================================
+// BAKGRUNN OG MILJØ
+// ============================================
+
+function drawBackground(){
+ const theme=LEVELS[level-1].theme;
+
+ let sky="#69bde8",bottom="#d8f1ff";
+
+ if(theme==="forest"){sky="#7bc9c2";bottom="#c9efbd"}
+ if(theme==="snow"){sky="#9bc9ec";bottom="#eaf8ff"}
+ if(theme==="cave"){sky="#211e43";bottom="#47385d"}
+ if(theme==="sun"){sky="#f5a94e";bottom="#ffe49a"}
+
+ const g=ctx.createLinearGradient(0,0,0,H);
+ g.addColorStop(0,sky);
+ g.addColorStop(1,bottom);
+ ctx.fillStyle=g;
+ ctx.fillRect(0,0,W,H);
+
+ // Sol eller måne
+ ctx.fillStyle=theme==="cave"?"#c4a5ff":"#ffe77c";
+ ctx.shadowBlur=35;
+ ctx.shadowColor=ctx.fillStyle;
+ ctx.beginPath();
+ ctx.arc(theme==="sun"?780:790,135,58,0,Math.PI*2);
+ ctx.fill();
+ ctx.shadowBlur=0;
+
+ // Fjell og bakgrunn
+ if(theme==="mountain"||theme==="snow"||theme==="sun"){
+  for(let i=0;i<7;i++){
+   mountain(i*220-camera*.15,420,300,220+(i%3)*40);
+  }
+ }
+
+ // Skog
+ if(theme==="forest"){
+  for(let i=0;i<14;i++){
+   tree(i*100-camera*.25,440,randStatic(40,65));
+  }
+ }
+
+ // Hulevegger
+ if(theme==="cave"){
+  ctx.fillStyle="#29233e";
+  for(let i=0;i<12;i++){
+   let x=i*100-camera*.18;
+   ctx.beginPath();
+   ctx.moveTo(x,0);ctx.lineTo(x+35,randStatic(45,110));
+   ctx.lineTo(x+70,0);ctx.fill();
+   ctx.fillRect(x,0,70,15);
+  }
+  for(let i=0;i<8;i++){
+   let x=i*150-camera*.2;
+   ctx.fillStyle="#8d71bc";
+   ctx.beginPath();
+   ctx.moveTo(x,0);ctx.lineTo(x+18,60);ctx.lineTo(x+35,0);
+   ctx.fill();
+  }
+ }
+
+ // Skyer
+ if(theme!=="cave"){
+  for(let i=0;i<6;i++){
+   cloud(((i*230-camera*.2)%1300+1300)%1300,80+(i%3)*50);
+  }
+ }
+}
+
+function randStatic(a,b){return a+(b-a)*.5}
+
+function mountain(x,y,w,h){
+ ctx.fillStyle="#7899b4";
+ ctx.beginPath();
+ ctx.moveTo(x,y);ctx.lineTo(x+w/2,y-h);ctx.lineTo(x+w,y);
+ ctx.fill();
+
+ ctx.fillStyle="#f2fbff";
+ ctx.beginPath();
+ ctx.moveTo(x+w*.32,y-h*.36);
+ ctx.lineTo(x+w/2,y-h);
+ ctx.lineTo(x+w*.68,y-h*.36);
+ ctx.lineTo(x+w*.52,y-h*.43);
+ ctx.lineTo(x+w*.45,y-h*.33);
+ ctx.fill();
+}
+
+function tree(x,y,s){
+ ctx.fillStyle="#70482d";
+ ctx.fillRect(x-s*.12,y-s*.8,s*.24,s*.8);
+ ctx.fillStyle="#23794a";
+ for(let i=0;i<3;i++){
+  ctx.beginPath();
+  ctx.moveTo(x,y-s*(1.8-i*.4));
+  ctx.lineTo(x-s*(.7-i*.1),y-s*(.5-i*.2));
+  ctx.lineTo(x+s*(.7-i*.1),y-s*(.5-i*.2));
+  ctx.fill();
+ }
+}
+
+function cloud(x,y){
+ ctx.fillStyle="#ffffffbb";
+ ctx.beginPath();
+ ctx.arc(x,y,20,0,Math.PI*2);
+ ctx.arc(x+25,y-10,25,0,Math.PI*2);
+ ctx.arc(x+50,y,20,0,Math.PI*2);
+ ctx.fill();
+}
+
+// ============================================
+// BANEN
+// ============================================
+
+function drawPlatforms(){
+ const theme=LEVELS[level-1].theme;
+
+ for(const p of platforms){
+  let x=p.x-camera;
+  if(x>W||x+p.w<0)continue;
+
+  if(p.type==="ground"){
+   ctx.fillStyle=theme==="cave"?"#58456b":"#80522e";
+   ctx.fillRect(x,p.y,p.w,p.h);
+
+   ctx.fillStyle=theme==="snow"?"#f7ffff":
+    theme==="cave"?"#9171b5":"#48c76a";
+   ctx.fillRect(x,p.y,p.w,11);
+
+   if(theme==="forest"){
+    ctx.fillStyle="#247c45";
+    for(let i=0;i<p.w;i+=45){
+     ctx.fillRect(x+i,p.y-7,5,9);
+    }
+   }
+  }else{
+   ctx.fillStyle=p.type==="moving"?"#d6b45b":"#895c38";
+   ctx.fillRect(x,p.y,p.w,p.h);
+
+   ctx.fillStyle=theme==="snow"?"#f6ffff":
+    theme==="cave"?"#a47acb":"#51d277";
+   ctx.fillRect(x,p.y,p.w,7);
+  }
+ }
+}
+
+function drawDecorations(){
+ const theme=LEVELS[level-1].theme;
+
+ for(const d of decorations){
+  const x=d.x-camera;
+  if(x<-30||x>W+30)continue;
+
+  if(theme==="forest"){
+   ctx.fillStyle="#2c9a51";
+   ctx.beginPath();
+   ctx.arc(x,d.y,d.size*.6,0,Math.PI*2);
+   ctx.fill();
+  }else if(theme==="snow"){
+   ctx.fillStyle="#ffffff99";
+   ctx.beginPath();
+   ctx.arc(x,d.y,d.size*.35,0,Math.PI*2);
+   ctx.fill();
+  }else if(theme==="cave"){
+   ctx.fillStyle="#b48ae0";
+   ctx.fillRect(x,d.y,d.size*.4,d.size);
+  }else{
+   ctx.fillStyle="#d3ec75";
+   ctx.fillRect(x,d.y,3,d.size);
+  }
+ }
+}
+
+// ============================================
+// MYNTER OG POWER-UPS
+// ============================================
+
+function drawCoins(){
+ for(const c of coins){
+  if(c.taken)continue;
+
+  const x=c.x-camera;
+  if(x<-20||x>W+20)continue;
+
+  const y=c.y+Math.sin(frame*.07+c.phase)*5;
+
+  ctx.save();
+  ctx.translate(x,y);
+  ctx.scale(Math.max(.25,Math.abs(Math.cos(frame*.06))),1);
+  ctx.fillStyle="#ffcf32";
+  ctx.shadowBlur=15;
+  ctx.shadowColor="#ffcf32";
+  ctx.beginPath();
+  ctx.arc(0,0,12,0,Math.PI*2);
+  ctx.fill();
+  ctx.shadowBlur=0;
+  ctx.fillStyle="#fff6b0";
+  ctx.font="bold 15px Arial";
+  ctx.textAlign="center";
+  ctx.textBaseline="middle";
+  ctx.fillText("N",0,1);
+  ctx.restore();
+ }
+}
+
+const powerIcons={
+ shield:"🛡️",jump:"⬆️",life:"❤️",speed:"⚡"
+};
+
+function drawPowerups(){
+ for(const p of powerups){
+  if(p.taken)continue;
+
+  let x=p.x-camera;
+  let y=p.y+Math.sin(frame*.06+p.phase)*6;
+  if(x<-30||x>W+30)continue;
+
+  ctx.fillStyle="#172f50";
+  ctx.shadowBlur=20;
+  ctx.shadowColor="#4deaff";
+  ctx.beginPath();
+  ctx.arc(x,y,19,0,Math.PI*2);
+  ctx.fill();
+  ctx.shadowBlur=0;
+  ctx.font="21px Arial";
+  ctx.textAlign="center";
+  ctx.textBaseline="middle";
+  ctx.fillText(powerIcons[p.type],x,y);
+ }
+}
+
+// ============================================
+// FIENDER
+// ============================================
+
+function drawEnemies(){
+ for(const e of enemies){
+  if(!e.alive)continue;
+  const x=e.x-camera;
+  if(x<-50||x>W+50)continue;
+
+  ctx.save();
+
+  if(e.type==="walker"){
+   ctx.fillStyle="#bf5147";
+  }else if(e.type==="flyer"){
+   ctx.fillStyle="#8e62ce";
+  }else if(e.type==="hopper"){
+   ctx.fillStyle="#50a65e";
+  }else{
+   ctx.fillStyle="#d58a3e";
+  }
+
+  ctx.beginPath();
+  ctx.roundRect(x,e.y,e.w,e.h,12);
+  ctx.fill();
+
+  // Øyne
+  ctx.fillStyle="white";
+  ctx.beginPath();
+  ctx.arc(x+11,e.y+12,5,0,Math.PI*2);
+  ctx.arc(x+27,e.y+12,5,0,Math.PI*2);
+  ctx.fill();
+
+  ctx.fillStyle="#172c40";
+  ctx.beginPath();
+  ctx.arc(x+12,e.y+12,2,0,Math.PI*2);
+  ctx.arc(x+28,e.y+12,2,0,Math.PI*2);
+  ctx.fill();
+
+  // Vinger på flygende fiende
+  if(e.type==="flyer"){
+   ctx.strokeStyle="#d8baff";
+   ctx.lineWidth=4;
+   ctx.beginPath();
+   ctx.moveTo(x+5,e.y+15);
+   ctx.lineTo(x-8,e.y+5+Math.sin(frame*.2)*5);
+   ctx.moveTo(x+32,e.y+15);
+   ctx.lineTo(x+46,e.y+5+Math.sin(frame*.2)*5);
+   ctx.stroke();
+  }
+
+  // Hoppende fiende
+  if(e.type==="hopper"){
+   ctx.fillStyle="#235a3d";
+   ctx.fillRect(x+5,e.y+29,9,8);
+   ctx.fillRect(x+25,e.y+29,9,8);
+  }
+
+  // Skyter-symbol
+  if(e.type==="shooter"){
+   ctx.fillStyle="#ffe68a";
+   ctx.fillRect(x+15,e.y+22,17,5);
+  }
+
+  ctx.restore();
+ }
+}
+
+// ============================================
+// BOSS
+// ============================================
+
+function drawBoss(){
+ if(!boss||!boss.alive)return;
+
+ const x=boss.x-camera;
+ const y=boss.y+Math.sin(frame*.04)*5;
+
+ ctx.save();
+
+ ctx.fillStyle=boss.vulnerable?"#e58c45":"#704b91";
+ ctx.shadowBlur=boss.vulnerable?25:10;
+ ctx.shadowColor=boss.vulnerable?"#ffdf55":"#a77cff";
+
+ ctx.beginPath();
+ ctx.roundRect(x,y,boss.w,boss.h,22);
+ ctx.fill();
+
+ ctx.shadowBlur=0;
+
+ // Horn
+ ctx.fillStyle="#eee4cf";
+ ctx.beginPath();
+ ctx.moveTo(x+12,y+10);
+ ctx.lineTo(x-8,y-18);
+ ctx.lineTo(x+35,y+12);
+ ctx.fill();
+
+ ctx.beginPath();
+ ctx.moveTo(x+85,y+10);
+ ctx.lineTo(x+108,y-18);
+ ctx.lineTo(x+65,y+12);
+ ctx.fill();
+
+ // Øyne
+ ctx.fillStyle="#ff3434";
+ ctx.beginPath();
+ ctx.arc(x+30,y+42,9,0,Math.PI*2);
+ ctx.arc(x+70,y+42,9,0,Math.PI*2);
+ ctx.fill();
+
+ ctx.fillStyle="#ffffff";
+ ctx.fillRect(x+20,y+80,60,8);
+
+ ctx.fillStyle="#172c40";
+ ctx.font="bold 13px Arial";
+ ctx.textAlign="center";
+ ctx.fillText(boss.vulnerable?"SVAK!":"BOSS",x+50,y-28);
+
+ ctx.restore();
+}
+
+// ============================================
+// SPILLER
+// ============================================
+
+function drawPlayer(){
+ if(invincible>0&&Math.floor(frame/5)%2===0)return;
+
+ const x=player.x-camera;
+ const y=player.y;
+ const run=player.grounded&&Math.abs(player.vx)>.5;
+ const bounce=run?Math.sin(frame*.3)*2:0;
+
+ ctx.save();
+ ctx.translate(x+player.w/2,y+player.h/2+bounce);
+ ctx.scale(player.facing,1);
+
+ // Skjold
+ if(shield){
+  ctx.strokeStyle="#59eaff";
+  ctx.lineWidth=3;
+  ctx.shadowBlur=15;
+  ctx.shadowColor="#59eaff";
+  ctx.beginPath();
+  ctx.arc(0,0,30,0,Math.PI*2);
+  ctx.stroke();
+  ctx.shadowBlur=0;
+ }
+
+ // Kropp
+ ctx.fillStyle="#e53c45";
+ ctx.beginPath();
+ ctx.roundRect(-15,-4,30,27,9);
+ ctx.fill();
+
+ // Ansikt
+ ctx.fillStyle="#ffd3a0";
+ ctx.beginPath();
+ ctx.arc(0,-12,15,0,Math.PI*2);
+ ctx.fill();
+
+ // Lue
+ ctx.fillStyle="#cf2632";
+ ctx.beginPath();
+ ctx.roundRect(-16,-29,32,12,5);
+ ctx.fill();
+ ctx.fillStyle="white";
+ ctx.beginPath();
+ ctx.arc(0,-31,5,0,Math.PI*2);
+ ctx.fill();
+
+ // Øye
+ ctx.fillStyle="#16283e";
+ ctx.beginPath();
+ ctx.arc(6,-13,2.5,0,Math.PI*2);
+ ctx.fill();
+
+ // Armer
+ ctx.strokeStyle="#ffd3a0";
+ ctx.lineWidth=6;
+ ctx.beginPath();
+ ctx.moveTo(-12,3);
+ ctx.lineTo(-20,12);
+ ctx.stroke();
+
+ // Bein
+ ctx.strokeStyle="#243e69";
+ ctx.lineWidth=7;
+ ctx.beginPath();
+ ctx.moveTo(-7,19);
+ ctx.lineTo(-9,26);
+ ctx.moveTo(7,19);
+ ctx.lineTo(9,26);
+ ctx.stroke();
+
+ ctx.restore();
+}
+
+// ============================================
+// MÅL OG HEMMELIGE OMRÅDER
+// ============================================
+
+function drawFinish(){
+ const x=finishX-camera;
+
+ ctx.fillStyle="#60432c";
+ ctx.fillRect(x,340,9,160);
+
+ ctx.fillStyle="#ffffff";
+ ctx.fillRect(x+9,340,70,38);
+ ctx.fillStyle="#d82c37";
+ ctx.fillRect(x+9,340,35,19);
+ ctx.fillRect(x+44,359,35,19);
+
+ ctx.fillStyle="#fff";
+ ctx.font="bold 16px Arial";
+ ctx.fillText("MÅL",x+10,325);
+}
+
+function drawSecrets(){
+ for(const s of secretZones){
+  if(s.found)continue;
+
+  const x=s.x-camera;
+
+  // Skjult inngang
+  if(x>-100&&x<W+100){
+   ctx.fillStyle="#173d32";
+   ctx.globalAlpha=.3;
+   ctx.fillRect(x,s.y,s.w,12);
+   ctx.globalAlpha=1;
+  }
+ }
+}
+
+// ============================================
+// PROSJEKTILER OG PARTIKLER
+// ============================================
+
+function drawProjectiles(){
+ for(const p of projectiles){
+  ctx.fillStyle=p.bossShot?"#ff5c68":"#ffbd55";
+  ctx.shadowBlur=12;
+  ctx.shadowColor=ctx.fillStyle;
+  ctx.beginPath();
+  ctx.arc(p.x-camera,p.y,8,0,Math.PI*2);
+  ctx.fill();
+  ctx.shadowBlur=0;
+ }
+}
+
+function drawParticles(){
+ for(const p of particles){
+  ctx.globalAlpha=clamp(p.life/40,0,1);
+  ctx.fillStyle=p.color;
+  ctx.beginPath();
+  ctx.arc(p.x-camera,p.y,p.size,0,Math.PI*2);
+  ctx.fill();
+ }
+ ctx.globalAlpha=1;
+}
+
+// ============================================
+// TEGN SPILLET
+// ============================================
+
+function draw(){
+ ctx.save();
+
+ if(shake>1){
+  ctx.translate(rand(-shake,shake),rand(-shake,shake));
+ }
+
+ drawBackground();
+ drawDecorations();
+ drawPlatforms();
+ drawSecrets();
+ drawCoins();
+ drawPowerups();
+ drawEnemies();
+ drawBoss();
+ drawProjectiles();
+ drawFinish();
+ drawPlayer();
+ drawParticles();
+
+ ctx.restore();
+
+ // Aktive effekter
+ if(state==="playing"){
+  ctx.font="bold 14px Arial";
+  ctx.textAlign="center";
+
+  let effects=[];
+  if(shield)effects.push("🛡️ Skjold");
+  if(superJump>0)effects.push("⬆️ Superhopp");
+  if(speedBoost>0)effects.push("⚡ Fart");
+
+  if(effects.length){
+   ctx.fillStyle="white";
+   ctx.fillText(effects.join("  "),W/2,125);
+  }
+ }
+}
+
+// ============================================
+// KONTROLLER
+// ============================================
+
+document.addEventListener("keydown",e=>{
+ if(["ArrowLeft","ArrowRight","ArrowUp"," "].includes(e.key)){
+  e.preventDefault();
+ }
+
+ keys[e.key]=true;
+
+ if(!e.repeat&&(
+  e.key===" "||e.key==="ArrowUp"||
+  e.key==="w"||e.key==="W"
+  )){
+  jump();
+ }
+});
+
+document.addEventListener("keyup",e=>{
+ keys[e.key]=false;
+});
+
+function mobileButton(id,start,end){
+ const b=$(id);
+
+ b.addEventListener("pointerdown",e=>{
+  e.preventDefault();
+  b.setPointerCapture(e.pointerId);
+  start();
+ });
+
+ b.addEventListener("pointerup",e=>{
+  e.preventDefault();
+  end();
+ });
+
+ b.addEventListener("pointercancel",end);
+}
+
+mobileButton("left",()=>mobileLeft=true,()=>mobileLeft=false);
+mobileButton("right",()=>mobileRight=true,()=>mobileRight=false);
+mobileButton("jump",()=>jump(),()=>{});
+
+// Slipp bevegelsesknappene dersom vinduet mister fokus
+window.addEventListener("blur",()=>{
+ mobileLeft=false;
+ mobileRight=false;
+ keys={};
+});
+
+// ============================================
+// HOVEDLØKKE
+// ============================================
+
+function loop(){
+ update();
+ draw();
+ requestAnimationFrame(loop);
+}
+
+loop();
+</script>
+</body>
+</html>
